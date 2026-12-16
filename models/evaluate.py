@@ -8,7 +8,8 @@ RESULTS = "/content/drive/MyDrive/oil-volatility-project/results"
 MODELS = {
     "har": "HAR",
     "garch": "GARCH",
-    "lightgbm_gpr": "LightGBM (GPR)"
+    "lightgbm_gpr": "LightGBM (GPR)",
+    "lightgbm_flat": "LightGBM (flat)"
 }
 
 COLOR = "#257de0"
