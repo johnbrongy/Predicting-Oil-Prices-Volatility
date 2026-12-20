@@ -9,7 +9,8 @@ MODELS = {
     "har": "HAR",
     "garch": "GARCH",
     "lightgbm_gpr": "LightGBM (GPR)",
-    "lightgbm_flat": "LightGBM (flat)"
+    "lightgbm_flat": "LightGBM (flat)",
+    "lightgbm_gnn": "LightGBM (GNN)"
 }
 
 COLOR = "#257de0"
