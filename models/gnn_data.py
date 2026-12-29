@@ -1,6 +1,8 @@
 import os
+import csv
+import math
+import statistics
 import numpy as np
-import pandas as pd
 
 DATA = "/content/drive/MyDrive/oil-volatility-project/data/processed"
 TRAIN_END = "2021-12-31"
@@ -14,89 +16,143 @@ COUNT_FEATURES = ["events", "mentions", "conflict", "cooperation"]
 
 def make_index(values):
     index = {}
-    for i, value in enumerate(values):
-        index[value] = i
+
+    for i in range(len(values)):
+        index[values[i]] = i
 
     return index
 
-def make_node_features(nodes, date_index, country_index):
-    features = np.zeros((len(date_index), len(country_index), len(FEATURES)))
-    values = nodes[FEATURES].values
 
-    for date, country, value in zip(nodes["date"], nodes["country"], values):
+def get_features(nodes, date_index, country_index):
+    days = len(date_index)
+    countries = len(country_index)
+
+    features = np.zeros((days, countries, len(FEATURES)))
+
+    for row in nodes:
+        date = row["date"]
+        country = row["country"]
+
+        if date not in date_index:
+            continue
+
         day = date_index[date]
-        place = country_index[country]
-        features[day, place] = value
+        i = country_index[country]
+
+        for j in range(len(FEATURES)):
+            column = FEATURES[j]
+            value = float(row[column])
+
+            if column in COUNT_FEATURES:
+                value = math.log(1 + value)
+
+            features[day, i, j] = value
 
     return features
 
-def scale_features(features, dates):
-    is_train = (dates <= TRAIN_END).values
+def standardize(features, dates):
+    days = len(dates)
+    countries = len(features[0])
 
-    train_features = features[is_train]
-    train_features = train_features.reshape(-1, len(FEATURES))
+    for k in range(len(FEATURES)):
+        train = []
 
-    mean = train_features.mean(axis=0)
-    std = train_features.std(axis=0)
+        for day in range(days):
+            if dates[day] <= TRAIN_END:
+                for i in range(countries):
+                    train.append(float(features[day, i, k]))
 
-    scaled = (features - mean) / std
+        mean = statistics.mean(train)
+        std = statistics.pstdev(train)
 
-    return scaled
+        if std == 0:
+            std = 1
 
-def make_adjacency(edges, date_index, country_index):
-    size = len(country_index)
-    adjacency = np.zeros((len(date_index), size, size))
+        for day in range(days):
+            for i in range(countries):
+                value = features[day, i, k]
+                features[day, i, k] = (value - mean) / std
 
-    for date, actor1, actor2, events in zip(edges["date"], edges["actor1"], edges["actor2"], edges["events"]):
-        day = date_index[date]
-        first = country_index[actor1]
-        second = country_index[actor2]
-        adjacency[day, first, second] = events
+    return features
 
-    return adjacency
+def normalize(matrix):
+    size = len(matrix)
 
-def normalize_adjacency(adjacency):
-    size = adjacency.shape[1]
-    identity = np.eye(size)
+    for i in range(size):
+        for j in range(i, size):
+            total = matrix[i, j] + matrix[j, i]
+            value = math.log(1 + total)
 
-    for day in range(len(adjacency)):
-        matrix = adjacency[day]
-        matrix = matrix + matrix.T
-        matrix = np.log1p(matrix)
-        matrix = matrix + identity
+            matrix[i, j] = value
+            matrix[j, i] = value
 
-        degree = matrix.sum(axis=1)
-        scale = np.diag(1 / np.sqrt(degree))
+    for i in range(size):
+        matrix[i, i] += 1
 
-        adjacency[day] = scale @ matrix @ scale
+    degree = []
+
+    for row in matrix:
+        degree.append(sum(row))
+
+    for i in range(size):
+        for j in range(size):
+            matrix[i, j] /= math.sqrt(degree[i] * degree[j])
+
+    return matrix
+
+def get_adjacency(date_index, country_index):
+    days = len(date_index)
+    countries = len(country_index)
+
+    adjacency = np.zeros((days, countries, countries))
+    path = os.path.join(DATA, "edges.csv")
+
+    with open(path, newline="") as file:
+        edges = csv.DictReader(file)
+
+        for row in edges:
+            date = row["date"]
+
+            if date not in date_index:
+                continue
+
+            day = date_index[date]
+            i = country_index[row["actor1"]]
+            j = country_index[row["actor2"]]
+            adjacency[day, i, j] = float(row["events"])
+
+    for day in range(days):
+        adjacency[day] = normalize(adjacency[day])
 
     return adjacency
 
 def main():
-    market = pd.read_csv(os.path.join(DATA, "market.csv"))
-    nodes = pd.read_csv(os.path.join(DATA, "nodes.csv"))
-    edges = pd.read_csv(os.path.join(DATA, "edges.csv"))
+    dates = []
 
-    dates = market["date"]
-    countries = sorted(nodes["country"].unique())
+    with open(os.path.join(DATA, "market.csv"), newline="") as file:
+        market = csv.DictReader(file)
 
-    nodes = nodes[nodes["date"].isin(dates)].copy()
-    edges = edges[edges["date"].isin(dates)]
+        for row in market:
+            dates.append(row["date"])
 
-    for column in COUNT_FEATURES:
-        nodes[column] = np.log1p(nodes[column])
+    with open(os.path.join(DATA, "nodes.csv"), newline="") as file:
+        nodes = list(csv.DictReader(file))
 
+    countries = set()
+
+    for row in nodes:
+        countries.add(row["country"])
+
+    countries = sorted(countries)
     date_index = make_index(dates)
     country_index = make_index(countries)
-
-    features = make_node_features(nodes, date_index, country_index)
-    features = scale_features(features, dates)
-
-    adjacency = make_adjacency(edges, date_index, country_index)
-    adjacency = normalize_adjacency(adjacency)
+    features = get_features(nodes, date_index, country_index)
+    features = standardize(features, dates)
+    adjacency = get_adjacency(date_index, country_index)
 
     path = os.path.join(DATA, "graphs.npz")
-    np.savez(path, dates=list(dates), countries=countries, features=features, adjacency=adjacency)
+
+    np.savez(path, dates=dates, countries=countries, features=features, adjacency=adjacency)
 
     print("Days:", len(dates))
     print("Countries:", len(countries))
