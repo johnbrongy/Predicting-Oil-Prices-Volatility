@@ -29,6 +29,10 @@ def score_models():
 
     for filename, model in MODELS.items():
         path = os.path.join(RESULTS, "predictions", filename + ".csv")
+        if not os.path.exists(path):
+            print("No predictions for", model, "yet, skipping")
+            continue
+
         predictions = pd.read_csv(path)
 
         for split in ["val", "test"]:
